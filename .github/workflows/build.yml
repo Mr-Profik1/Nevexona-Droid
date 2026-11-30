@@ -1,0 +1,30 @@
+name: Build APKLauncher.exe
+
+on:
+  push:
+    branches: [apk-launcher]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Check syntax
+        run: python -m py_compile launcher.py
+      - name: Build EXE
+        run: pyinstaller --onefile --console --name APKLauncher launcher.py
+      - name: Smoke test (EXE starts)
+        shell: pwsh
+        run: |
+          if (!(Test-Path dist/APKLauncher.exe)) { exit 1 }
+          (Get-Item dist/APKLauncher.exe).Length / 1MB
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APKLauncher-windows
+          path: dist/APKLauncher.exe
