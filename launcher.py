@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -376,6 +377,94 @@ def install_and_launch(apk):
         timeout=30)
 
 
+
+# ---------------------------------------------------------------- панель управления
+
+def open_url(url):
+    url = url.strip()
+    if not url:
+        return
+    if "://" not in url:
+        url = ("https://" + url) if "." in url and " " not in url \
+            else "https://www.google.com/search?q=" + urllib.parse.quote(url)
+    r = run([ADB, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url],
+            timeout=20)
+    if "Error" in r.stdout + r.stderr:
+        raise LauncherError("В Android нет браузера.\nВключи в настройках Google Play: в нём есть Chrome.")
+
+
+def control_panel(s):
+    """Окно с браузером и кнопками. Работает, пока открыто."""
+    import tkinter as tk
+    from tkinter import ttk, filedialog, messagebox
+
+    root = tk.Tk()
+    root.title("APK Launcher")
+    root.resizable(False, False)
+    root.attributes("-topmost", False)
+    status = tk.StringVar(value="Android запущен.")
+
+    def safe(fn):
+        def wrap(*a):
+            try:
+                fn(*a)
+            except LauncherError as e:
+                messagebox.showerror("APK Launcher", str(e))
+            except Exception as e:
+                messagebox.showerror("APK Launcher", f"{type(e).__name__}: {e}")
+        return wrap
+
+    @safe
+    def go(*_):
+        open_url(url.get())
+        status.set("Открыто в браузере Android.")
+
+    @safe
+    def install():
+        path = filedialog.askopenfilename(title="Выбери APK", filetypes=[("Android APK", "*.apk")])
+        if path:
+            status.set("Устанавливаю...")
+            root.update()
+            install_and_launch(path)
+            status.set(f"Установлено: {os.path.basename(path)}")
+
+    @safe
+    def play():
+        r = run([ADB, "shell", "monkey", "-p", "com.android.vending", "-c",
+                 "android.intent.category.LAUNCHER", "1"], timeout=20)
+        if "No activities" in r.stdout + r.stderr or r.returncode:
+            raise LauncherError("Google Play выключен. Включи его в настройках и перезапусти.")
+
+    def home():
+        run([ADB, "shell", "input", "keyevent", "3"], timeout=10)
+
+    def back():
+        run([ADB, "shell", "input", "keyevent", "4"], timeout=10)
+
+    def shutdown():
+        if messagebox.askyesno("APK Launcher", "Выключить Android?"):
+            run([ADB, "emu", "kill"], timeout=20)
+            root.destroy()
+
+    frm = ttk.Frame(root, padding=10)
+    frm.pack(fill="both")
+    ttk.Label(frm, text="Браузер: адрес или запрос").grid(row=0, column=0, columnspan=4, sticky="w")
+    url = ttk.Entry(frm, width=44)
+    url.grid(row=1, column=0, columnspan=3, sticky="we", pady=4)
+    url.insert(0, "google.com")
+    url.bind("<Return>", go)
+    ttk.Button(frm, text="Открыть", command=go).grid(row=1, column=3, padx=(6, 0))
+
+    btns = [("Установить APK", install), ("Google Play", play), ("Домой", home), ("Назад", back)]
+    for i, (text, cmd) in enumerate(btns):
+        ttk.Button(frm, text=text, command=cmd).grid(row=2, column=i, sticky="we", pady=6, padx=2)
+    ttk.Button(frm, text="Выключить Android", command=shutdown).grid(
+        row=3, column=0, columnspan=4, sticky="we")
+    ttk.Label(frm, textvariable=status, foreground="#555").grid(
+        row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
+    root.mainloop()
+
+
 # ---------------------------------------------------------------- запуск
 
 def pick_apk():
@@ -432,7 +521,13 @@ def main():
             install_and_launch(apk)
         if s["google_play"]:
             log("Google Play в меню Android. При первом входе войди в аккаунт Google.")
-        log("Готово. Закрой окно эмулятора, когда закончишь.")
+        log("Готово. Панель управления открыта.")
+        try:
+            control_panel(s)
+        except LauncherError:
+            raise
+        except Exception as e:  # нет графики
+            log(f"Панель недоступна ({e}). Закрой окно эмулятора, когда закончишь.")
         return 0
     except LauncherError as e:
         show_error(str(e))
