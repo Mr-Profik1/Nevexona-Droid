@@ -9,6 +9,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_AVD_HOME: /home/runner/avd
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -25,10 +27,10 @@ jobs:
       - name: Install image
         run: |
           SM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
-          yes | $SM --licenses >/dev/null
+          yes | $SM --licenses >/dev/null || true
           $SM "platform-tools" "emulator" "system-images;${{ matrix.img }}" >/dev/null
-          echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;${{ matrix.img }}" -d pixel --force
-          C=~/.android/avd/t.avd/config.ini
+          mkdir -p $ANDROID_AVD_HOME; echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;${{ matrix.img }}" -d pixel --force
+          mkdir -p $ANDROID_AVD_HOME; C=$ANDROID_AVD_HOME/t.avd/config.ini; ls $ANDROID_AVD_HOME
           sed -i '/^hw.ramSize/d' $C; echo "hw.ramSize=${{ matrix.ram }}" >> $C
           echo "hw.cpu.ncore=2" >> $C
       - name: Boot and measure
