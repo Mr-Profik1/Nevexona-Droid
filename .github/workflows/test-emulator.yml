@@ -1,0 +1,47 @@
+name: Test emulator (RAM + ARM)
+
+on:
+  push:
+    branches: [apk-launcher]
+    paths: [".github/workflows/test-emulator.yml"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        img:
+          - "android-26;google_apis_playstore;x86"
+          - "android-30;google_apis_playstore;x86_64"
+        ram: [512, 2048]
+    steps:
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Install image
+        run: |
+          SM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          yes | $SM --licenses >/dev/null
+          $SM "platform-tools" "emulator" "system-images;${{ matrix.img }}" >/dev/null
+          echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;${{ matrix.img }}" -d pixel --force
+          C=~/.android/avd/t.avd/config.ini
+          sed -i '/^hw.ramSize/d' $C; echo "hw.ramSize=${{ matrix.ram }}" >> $C
+          echo "hw.cpu.ncore=2" >> $C
+      - name: Boot and measure
+        run: |
+          E=$ANDROID_HOME/emulator/emulator; A=$ANDROID_HOME/platform-tools/adb
+          $E -avd t -memory ${{ matrix.ram }} -cores 2 -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot > emu.log 2>&1 &
+          $A wait-for-device
+          ok=0; for i in $(seq 1 200); do [ "$($A shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && ok=1 && break; sleep 3; done
+          echo "IMAGE=${{ matrix.img }} RAM=${{ matrix.ram }} BOOTED=$ok"
+          sleep 60
+          echo "ABI list: $($A shell getprop ro.product.cpu.abilist)"
+          echo "ARM translation (native bridge): $($A shell getprop ro.dalvik.vm.native.bridge)"
+          $A shell cat /proc/meminfo | head -3
+          echo "Host memory of emulator process (RSS, MB):"
+          ps -eo rss,comm | grep -i -E 'qemu|emulator' | awk '{s+=$1} END {print int(s/1024)}'
+          $A emu kill || true
